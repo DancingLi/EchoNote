@@ -752,9 +752,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   )}
                 </div>
                 <p className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
-                  Runs 100% locally on CPU using <strong>Pyannote Segmentation 3.0 (ONNX)</strong> +{' '}
-                  <strong>3D-Speaker CAM++ ZH/EN</strong> speaker embeddings — zero GPU VRAM overhead, no HuggingFace token
-                  required, and fused directly with Qwen3 word timestamps.
+                  Runs 100% locally on CPU using <strong>3D-Speaker CAM++ ZH/EN</strong> global voiceprint clustering +{' '}
+                  <strong>Pyannote 3.0</strong> with short-turn absorption (so brief replies never create ghost speakers) —
+                  zero GPU VRAM overhead and no HuggingFace token required.
                 </p>
               </div>
 

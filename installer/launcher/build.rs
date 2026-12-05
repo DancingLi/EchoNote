@@ -5,7 +5,7 @@ fn main() {
     res.set("FileDescription", "EchoNote — Local Qwen3-ASR Meeting Studio");
     res.set("CompanyName", "EchoNote Local Studio");
     res.set("LegalCopyright", "EchoNote Local Studio");
-    res.set("FileVersion", "1.0.4.0");
-    res.set("ProductVersion", "1.0.4.0");
+    res.set("FileVersion", "1.0.5.0");
+    res.set("ProductVersion", "1.0.5.0");
     res.compile().expect("Failed to compile Windows icon/version resource");
 }

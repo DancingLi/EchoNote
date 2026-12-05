@@ -3,6 +3,8 @@ import {
   Check,
   Copy,
   Edit3,
+  Loader2,
+  RefreshCw,
   Search,
   Users,
   X,
@@ -13,21 +15,32 @@ import type { MeetingDetail, Utterance } from '../types';
 interface TranscriptPaneProps {
   meeting: MeetingDetail;
   currentTimeSec: number;
+  defaultThreshold: number;
   onSeekTo: (sec: number) => void;
   onRenameSpeakers: (speakerMap: Record<string, string>) => Promise<void>;
+  onMergeSpeakers: (sourceSpeakerId: string, targetSpeakerId: string) => Promise<void>;
+  onRediarize: (opts: { num_speakers: number; threshold: number }) => Promise<void>;
   onUpdateUtterance: (utteranceId: string, patch: { text?: string; speaker_id?: string }) => Promise<void>;
 }
 
 export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
   meeting,
   currentTimeSec,
+  defaultThreshold,
   onSeekTo,
   onRenameSpeakers,
+  onMergeSpeakers,
+  onRediarize,
   onUpdateUtterance,
 }) => {
   const [search, setSearch] = useState('');
   const [selectedSpeaker, setSelectedSpeaker] = useState<string>('ALL');
   const [showRename, setShowRename] = useState(false);
+  const [showRediarize, setShowRediarize] = useState(false);
+  const [rediarNumSpeakers, setRediarNumSpeakers] = useState<number>(meeting.diarization_num_speakers || 0);
+  const [rediarThreshold, setRediarThreshold] = useState<number>(defaultThreshold || 0.65);
+  const [rediarRunning, setRediarRunning] = useState(false);
+  const [mergingId, setMergingId] = useState<string | null>(null);
   const [draftMap, setDraftMap] = useState<Record<string, string>>({});
   const [savingSpeakers, setSavingSpeakers] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -35,6 +48,24 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
   const [copied, setCopied] = useState(false);
 
   const activeItemRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setSelectedSpeaker('ALL');
+    setShowRename(false);
+    setShowRediarize(false);
+    setRediarNumSpeakers(meeting.diarization_num_speakers || 0);
+    setRediarThreshold(defaultThreshold || 0.65);
+  }, [meeting.id]);
+
+  const speakerCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const u of meeting.utterances || []) {
+      if (u.speaker_id) {
+        counts[u.speaker_id] = (counts[u.speaker_id] || 0) + 1;
+      }
+    }
+    return counts;
+  }, [meeting.utterances]);
 
   const speakerIds = useMemo(() => {
     const mapKeys = Object.keys(meeting.speaker_map || {});
@@ -82,7 +113,44 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
       init[sid] = speakerLabel(sid);
     }
     setDraftMap(init);
+    setShowRediarize(false);
     setShowRename(true);
+  };
+
+  const openRediarize = () => {
+    setShowRename(false);
+    setRediarNumSpeakers(meeting.diarization_num_speakers || 0);
+    setRediarThreshold(defaultThreshold || 0.65);
+    setShowRediarize((v) => !v);
+  };
+
+  const runRediarize = async () => {
+    setRediarRunning(true);
+    try {
+      await onRediarize({ num_speakers: rediarNumSpeakers, threshold: rediarThreshold });
+      setSelectedSpeaker('ALL');
+      setShowRediarize(false);
+    } finally {
+      setRediarRunning(false);
+    }
+  };
+
+  const handleMergeSpeaker = async (srcId: string, targetId: string) => {
+    if (!targetId || srcId === targetId) return;
+    setMergingId(srcId);
+    try {
+      await onMergeSpeakers(srcId, targetId);
+      setDraftMap((prev) => {
+        const next = { ...prev };
+        delete next[srcId];
+        return next;
+      });
+      if (selectedSpeaker === srcId) {
+        setSelectedSpeaker(targetId);
+      }
+    } finally {
+      setMergingId(null);
+    }
   };
 
   const saveRename = async () => {
@@ -147,13 +215,35 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
             )}
           </div>
 
+          {(meeting.utterances || []).length > 0 &&
+            meeting.status !== 'processing' &&
+            meeting.status !== 'queued' && (
+              <button
+                onClick={openRediarize}
+                disabled={rediarRunning}
+                className={`px-2.5 py-1.5 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-colors ${
+                  showRediarize
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                    : 'border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[var(--ink-secondary)]'
+                }`}
+                title="Re-cluster speakers on CPU (~10s, no GPU re-transcription)"
+              >
+                {rediarRunning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>Re-detect Speakers</span>
+              </button>
+            )}
+
           {speakerIds.length > 0 && (
             <button
               onClick={openRename}
               className="px-2.5 py-1.5 rounded-lg border border-[var(--border-hairline)] hover:bg-[var(--bg-subtle)] text-[12px] font-medium text-[var(--ink-secondary)] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
             >
               <Users className="w-3.5 h-3.5" />
-              <span>Rename Speakers</span>
+              <span>Rename / Merge</span>
             </button>
           )}
 
@@ -202,13 +292,105 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
           </div>
         )}
 
-        {/* Inline Rename Speakers Drawer */}
+        {/* Fast CPU Re-diarize Drawer */}
+        {showRediarize && (
+          <div className="mt-1 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-3">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-[12px] font-semibold text-[var(--ink-primary)]">
+                  Re-detect Speakers (Global CAM++ Voiceprint Clustering · CPU Only)
+                </div>
+                <div className="text-[11px] text-[var(--ink-muted)]">
+                  Re-clusters speakers across the full meeting in seconds without re-running GPU transcription.
+                </div>
+              </div>
+              <button
+                onClick={() => setShowRediarize(false)}
+                className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12px] font-medium text-[var(--ink-secondary)]">Expected Speakers</span>
+                <select
+                  value={rediarNumSpeakers}
+                  onChange={(e) => setRediarNumSpeakers(Number(e.target.value))}
+                  disabled={rediarRunning}
+                  className="px-2.5 py-1 rounded-lg text-[12px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] outline-none"
+                >
+                  <option value={0}>Auto Detect</option>
+                  {[2, 3, 4, 5, 6, 8, 10, 12].map((n) => (
+                    <option key={n} value={n}>
+                      {n} Speakers
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[11.5px]">
+                  <span className="text-[var(--ink-secondary)] font-medium">Merge Sensitivity</span>
+                  <span className="font-mono-tabular text-[var(--accent)] font-medium">
+                    {rediarThreshold.toFixed(2)}
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0.45}
+                  max={0.85}
+                  step={0.05}
+                  disabled={rediarRunning || rediarNumSpeakers > 0}
+                  value={rediarThreshold}
+                  onChange={(e) => setRediarThreshold(Number(e.target.value))}
+                  className="w-full accent-[var(--accent)] cursor-pointer disabled:opacity-40"
+                />
+                <div className="flex justify-between text-[10px] text-[var(--ink-muted)]">
+                  <span>0.45 Split more</span>
+                  <span>0.65 Balanced</span>
+                  <span>0.85 Merge more</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                onClick={() => setShowRediarize(false)}
+                disabled={rediarRunning}
+                className="px-2.5 py-1 rounded-lg text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--border-hairline)] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                disabled={rediarRunning}
+                onClick={runRediarize}
+                className="px-3 py-1.5 rounded-lg text-[12px] font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] disabled:opacity-60 text-white inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                {rediarRunning ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <RefreshCw className="w-3.5 h-3.5" />
+                )}
+                <span>{rediarRunning ? 'Re-clustering speakers...' : 'Run Fast CPU Re-diarize'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Rename & Merge Speakers Drawer */}
         {showRename && (
           <div className="mt-1 p-3 rounded-xl bg-[var(--bg-subtle)] border border-[var(--border-hairline)] space-y-2.5">
             <div className="flex items-center justify-between">
-              <span className="text-[12px] font-semibold text-[var(--ink-primary)]">
-                Assign Real Names to Speakers
-              </span>
+              <div>
+                <div className="text-[12px] font-semibold text-[var(--ink-primary)]">
+                  Rename or Merge Speakers
+                </div>
+                <div className="text-[11px] text-[var(--ink-muted)]">
+                  Give two speakers the exact same name (or pick Merge →) to combine them into one speaker.
+                </div>
+              </div>
               <button
                 onClick={() => setShowRename(false)}
                 className="text-[var(--ink-muted)] hover:text-[var(--ink-primary)] cursor-pointer"
@@ -216,9 +398,10 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
                 <X className="w-3.5 h-3.5" />
               </button>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <div className="space-y-1.5 max-h-56 overflow-y-auto pr-1">
               {speakerIds.map((sid) => {
                 const st = getSpeakerStyle(sid, speakerIds);
+                const cnt = speakerCounts[sid] || 0;
                 return (
                   <div key={sid} className="flex items-center gap-2">
                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${st.dot}`} />
@@ -227,8 +410,29 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
                       value={draftMap[sid] ?? ''}
                       onChange={(e) => setDraftMap((prev) => ({ ...prev, [sid]: e.target.value }))}
                       placeholder={sid}
-                      className="flex-1 px-2.5 py-1 rounded-lg text-[12.5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none"
+                      className="flex-1 min-w-0 px-2.5 py-1 rounded-lg text-[12.5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] focus:border-[var(--accent)] outline-none"
                     />
+                    <span className="text-[11px] font-mono-tabular text-[var(--ink-muted)] shrink-0 w-9 text-right">
+                      {cnt}×
+                    </span>
+                    {speakerIds.length > 1 && (
+                      <select
+                        value=""
+                        disabled={mergingId !== null || savingSpeakers}
+                        onChange={(e) => handleMergeSpeaker(sid, e.target.value)}
+                        className="px-2 py-1 rounded-lg text-[11.5px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[var(--ink-secondary)] outline-none cursor-pointer shrink-0"
+                        title="Merge this speaker into another speaker"
+                      >
+                        <option value="">Merge →</option>
+                        {speakerIds
+                          .filter((other) => other !== sid)
+                          .map((other) => (
+                            <option key={other} value={other}>
+                              {speakerLabel(other)} ({speakerCounts[other] || 0}×)
+                            </option>
+                          ))}
+                      </select>
+                    )}
                   </div>
                 );
               })}
@@ -245,7 +449,7 @@ export const TranscriptPane: React.FC<TranscriptPaneProps> = ({
                 onClick={saveRename}
                 className="px-3 py-1 rounded-lg text-[12px] font-medium bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white cursor-pointer"
               >
-                {savingSpeakers ? 'Saving...' : 'Save Names'}
+                {savingSpeakers ? 'Saving...' : 'Save & Consolidate'}
               </button>
             </div>
           </div>

@@ -367,10 +367,43 @@ export default function App() {
 
   const handleRenameSpeakers = async (speakerMap: Record<string, string>) => {
     if (!activeMeeting) return;
+    const prevCount = Object.keys(activeMeeting.speaker_map || {}).length;
     const updated = await api.patchMeeting(activeMeeting.id, { speaker_map: speakerMap });
     setActiveMeeting(updated);
     refreshMeetings();
-    showToast('Speaker names updated.');
+    const newCount = Object.keys(updated.speaker_map || {}).length;
+    showToast(
+      newCount < prevCount
+        ? `Speakers updated & merged (${prevCount} → ${newCount} speakers).`
+        : 'Speaker names updated.',
+    );
+  };
+
+  const handleMergeSpeakers = async (sourceSpeakerId: string, targetSpeakerId: string) => {
+    if (!activeMeeting) return;
+    const updated = await api.mergeSpeakers(activeMeeting.id, sourceSpeakerId, targetSpeakerId);
+    setActiveMeeting(updated);
+    refreshMeetings();
+    const targetName = updated.speaker_map?.[targetSpeakerId] || targetSpeakerId;
+    showToast(`Merged speaker into ${targetName}.`);
+  };
+
+  const handleRediarize = async (opts: { num_speakers: number; threshold: number }) => {
+    if (!activeMeeting) return;
+    try {
+      const updated = await api.rediarizeMeeting(activeMeeting.id, {
+        num_speakers: opts.num_speakers,
+        threshold: opts.threshold,
+        enable_diarization: true,
+      });
+      setActiveMeeting(updated);
+      refreshMeetings();
+      const elapsed = updated.rediarize_elapsed_sec ? ` in ${updated.rediarize_elapsed_sec}s` : '';
+      showToast(`Speakers re-clustered: ${updated.speaker_count} speaker(s)${elapsed} (CPU, 0 VRAM).`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Re-diarization failed', 'err');
+      throw err;
+    }
   };
 
   const handleUpdateUtterance = async (
@@ -640,8 +673,11 @@ export default function App() {
                   <TranscriptPane
                     meeting={activeMeeting}
                     currentTimeSec={currentTimeSec}
+                    defaultThreshold={settings.diarization_threshold ?? 0.65}
                     onSeekTo={handleSeekTo}
                     onRenameSpeakers={handleRenameSpeakers}
+                    onMergeSpeakers={handleMergeSpeakers}
+                    onRediarize={handleRediarize}
                     onUpdateUtterance={handleUpdateUtterance}
                   />
                 </div>

@@ -31,6 +31,7 @@ from .diarizer import (
     fuse_transcript_with_diarization,
     get_diarization_model_status,
     run_speaker_diarization,
+    run_word_aware_diarization,
 )
 
 
@@ -482,19 +483,22 @@ def run_transcription_pipeline(
             for rec in segments:
                 rec["aligned_words"] = []
 
-    # ---------- Step 5: CPU Speaker Diarization (0 MiB GPU VRAM) & Fusion ----------
-    speaker_turns: list[SpeakerTurn] = []
+    # ---------- Step 5: CPU Global Voiceprint Diarization (0 MiB GPU VRAM) & Fusion ----------
+    utterances: list[dict[str, Any]] = []
+    speaker_map: dict[str, str] = {}
     diarization_note = ""
+    used_word_aware = False
+
     if enable_diarization:
         check_cancel()
         d_status = get_diarization_model_status()
-        if d_status["ready"]:
+        if d_status["ready"] or d_status["embedding_ready"]:
             emit(
                 "diarizing",
                 5,
                 total_steps,
                 86,
-                "Running local speaker diarization on CPU (Pyannote 3.0 + 3D-Speaker CAM++, 0 MiB VRAM)...",
+                "Running global voiceprint speaker clustering on CPU (3D-Speaker CAM++, 0 MiB VRAM)...",
             )
             try:
                 last_diar_emit = [0.0]
@@ -509,25 +513,42 @@ def run_transcription_pipeline(
                         "diarizing",
                         5,
                         total_steps,
-                        86.0 + frac * 10.0,
-                        f"Identifying speakers ({done}/{total} windows)...",
+                        86.0 + frac * 11.0,
+                        f"Clustering speakers globally ({done}/{total} segments)...",
                     )
 
-                speaker_turns = run_speaker_diarization(
-                    samples,
-                    sample_rate=sr,
-                    num_speakers=diarization_num_speakers,
-                    threshold=diarization_threshold,
-                    on_progress=_diar_cb,
-                )
+                has_aligned_words = any(bool(rec.get("aligned_words")) for rec in segments)
+                if has_aligned_words:
+                    utterances, speaker_map = run_word_aware_diarization(
+                        samples,
+                        segments,
+                        sample_rate=sr,
+                        num_speakers=diarization_num_speakers,
+                        threshold=diarization_threshold,
+                        on_progress=_diar_cb,
+                    )
+                    used_word_aware = True
+                elif d_status["ready"]:
+                    speaker_turns = run_speaker_diarization(
+                        samples,
+                        sample_rate=sr,
+                        num_speakers=diarization_num_speakers,
+                        threshold=diarization_threshold,
+                        on_progress=_diar_cb,
+                    )
+                    utterances, speaker_map = fuse_transcript_with_diarization(segments, speaker_turns)
+                    used_word_aware = True
+                else:
+                    diarization_note = "Diarization segmentation model not installed; saved transcript without speaker labels."
             except Exception as exc:
                 diarization_note = f"Diarization skipped due to error: {exc}"
-                speaker_turns = []
+                used_word_aware = False
         else:
             diarization_note = "Diarization models not installed; saved transcript without speaker labels."
 
-    emit("finalizing", total_steps, total_steps, 97, "Fusing timestamps, punctuation, and speaker turns...")
-    utterances, speaker_map = fuse_transcript_with_diarization(segments, speaker_turns)
+    if not used_word_aware:
+        emit("finalizing", total_steps, total_steps, 97, "Fusing timestamps and punctuation...")
+        utterances, speaker_map = fuse_transcript_with_diarization(segments, [])
 
     # Determine dominant detected language
     lang_counts: dict[str, int] = {}

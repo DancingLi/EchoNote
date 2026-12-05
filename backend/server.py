@@ -20,11 +20,13 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .asr_engine import GpuBusyError, TranscriptionCancelled, run_transcription_pipeline
 from .autostart import get_autostart_enabled, set_autostart_enabled
+from .chunk_planner import normalize_audio_to_wav
 from .config import (
     AUDIO_DIR,
     DEFAULT_ALIGNER_MODEL,
     DEFAULT_ASR_MODEL,
     FRONTEND_DIST,
+    SAMPLE_RATE,
     SUPPORTED_MEDIA_EXTENSIONS,
     WORK_DIR,
     discover_local_asr_models,
@@ -33,7 +35,11 @@ from .config import (
     resolve_ffmpeg,
 )
 from .database import Database
-from .diarizer import download_diarization_models, get_diarization_model_status
+from .diarizer import (
+    download_diarization_models,
+    get_diarization_model_status,
+    rediarize_existing_utterances,
+)
 from .exporter import export_json, export_markdown, export_srt, export_txt
 from .hotkey import GlobalSilentHotkeyListener
 from .llm_hub import PROVIDER_PRESETS, fetch_provider_models
@@ -296,6 +302,17 @@ class RetranscribeRequest(BaseModel):
 class UtterancePatchRequest(BaseModel):
     text: str | None = None
     speaker_id: str | None = None
+
+
+class RediarizeRequest(BaseModel):
+    num_speakers: int | None = None
+    threshold: float | None = None
+    enable_diarization: bool = True
+
+
+class MergeSpeakersRequest(BaseModel):
+    source_speaker_id: str
+    target_speaker_id: str
 
 
 class ProviderCreateRequest(BaseModel):
@@ -701,13 +718,94 @@ def create_app(
         patch: dict[str, Any] = {}
         if req.title is not None:
             patch["title"] = req.title.strip() or existing["title"]
-        if req.speaker_map is not None:
-            patch["speaker_map"] = req.speaker_map
-            patch["speaker_count"] = len(req.speaker_map)
         if req.language is not None:
             patch["language"] = req.language
-        db.update_meeting(meeting_id, **patch)
+        if patch:
+            db.update_meeting(meeting_id, **patch)
+        if req.speaker_map is not None:
+            db.rename_and_consolidate_speakers(meeting_id, req.speaker_map)
         return db.get_meeting(meeting_id, include_details=True)  # type: ignore[return-value]
+
+    @app.post("/api/meetings/{meeting_id}/speakers/merge")
+    def merge_meeting_speakers(meeting_id: str, req: MergeSpeakersRequest) -> dict[str, Any]:
+        updated = db.merge_speakers(meeting_id, req.source_speaker_id, req.target_speaker_id)
+        if not updated:
+            raise HTTPException(status_code=404, detail="Meeting not found.")
+        return updated
+
+    @app.post("/api/meetings/{meeting_id}/rediarize")
+    async def rediarize_meeting(meeting_id: str, req: RediarizeRequest) -> dict[str, Any]:
+        meeting = db.get_meeting(meeting_id, include_details=True)
+        if not meeting:
+            raise HTTPException(status_code=404, detail="Meeting not found.")
+        utterances = meeting.get("utterances") or []
+        if not utterances:
+            raise HTTPException(status_code=400, detail="No transcript segments available to re-diarize.")
+
+        settings = db.get_settings()
+        num_speakers = (
+            int(req.num_speakers)
+            if req.num_speakers is not None
+            else int(meeting.get("diarization_num_speakers") or settings.get("diarization_num_speakers", 0))
+        )
+        threshold = (
+            float(req.threshold)
+            if req.threshold is not None
+            else float(settings.get("diarization_threshold", 0.65))
+        )
+
+        def _run_cpu_rediarize() -> tuple[list[dict[str, Any]], dict[str, str], float]:
+            import time as _time
+            import soundfile as sf
+
+            t0 = _time.perf_counter()
+            if not req.enable_diarization:
+                new_utts, new_map = rediarize_existing_utterances(
+                    __import__("numpy").zeros(0, dtype="float32"),
+                    utterances,
+                    enable_diarization=False,
+                )
+                return new_utts, new_map, round(_time.perf_counter() - t0, 2)
+
+            norm_p = Path(meeting["normalized_wav_path"]) if meeting.get("normalized_wav_path") else None
+            orig_p = Path(meeting["audio_path"]) if meeting.get("audio_path") else None
+            wav_p = norm_p if (norm_p and norm_p.is_file()) else None
+            if wav_p is None:
+                if not orig_p or not orig_p.is_file():
+                    raise RuntimeError("Meeting audio file not found on disk.")
+                target_norm = AUDIO_DIR / f"{meeting_id}_16k.wav"
+                normalize_audio_to_wav(orig_p, target_norm, sample_rate=SAMPLE_RATE)
+                db.update_meeting(meeting_id, normalized_wav_path=str(target_norm))
+                wav_p = target_norm
+
+            samples, sr = sf.read(str(wav_p), dtype="float32")
+            new_utts, new_map = rediarize_existing_utterances(
+                samples,
+                utterances,
+                sample_rate=int(sr),
+                num_speakers=num_speakers,
+                threshold=threshold,
+                enable_diarization=True,
+            )
+            return new_utts, new_map, round(_time.perf_counter() - t0, 2)
+
+        try:
+            new_utts, new_map, elapsed_sec = await asyncio.to_thread(_run_cpu_rediarize)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=f"Speaker re-diarization failed: {exc}") from exc
+
+        db.replace_utterances(meeting_id, new_utts)
+        db.update_meeting(
+            meeting_id,
+            speaker_map=new_map,
+            speaker_count=len(new_map),
+            diarization_enabled=req.enable_diarization,
+            diarization_num_speakers=num_speakers,
+        )
+        refreshed = db.get_meeting(meeting_id, include_details=True)
+        assert refreshed is not None
+        refreshed["rediarize_elapsed_sec"] = elapsed_sec
+        return refreshed
 
     @app.delete("/api/meetings/{meeting_id}")
     def delete_meeting(meeting_id: str) -> dict[str, Any]:

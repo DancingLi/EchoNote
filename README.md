@@ -13,9 +13,10 @@ Built for **8 GB laptop GPUs** (e.g., RTX 4060 Laptop) using [Qwen3-ASR](https:/
   - **Pause-aware smart chunking:** Slices long audio/video files at quiet silence valleys (default `90 s`, configurable `45 s–240 s`) in $O(N)$ time.
   - **Strict two-stage sequential GPU isolation:** Loads `Qwen3-ASR` in `bfloat16` (`batch_size=1`), completely unloads and clears CUDA cache, then loads `Qwen3-ForcedAligner-0.6B` for word-level timestamps — never holding both models in VRAM at once.
   - **Automatic CUDA OOM recovery & resumable checkpoints:** Automatically bisects any chunk that hits OOM at its quietest midpoint and persists per-chunk checkpoints so multi-hour meetings can always resume cleanly.
-- **100% Local Zero-VRAM Speaker Diarization**
-  - Runs on **CPU (0 MiB GPU VRAM)** with **no HuggingFace gated token required**, powered by `sherpa-onnx` (**Pyannote Segmentation 3.0 ONNX** + **3D-Speaker CAM++ ZH/EN**).
-  - Re-attaches natural ASR punctuation onto word-level timestamps, fuses them with speaker turns, supports speaker filtering and one-click speaker renaming, and can be toggled off whenever you only need a plain transcript.
+- **100% Local Zero-VRAM Global Speaker Diarization**
+  - Runs on **CPU (0 MiB GPU VRAM)** with **no HuggingFace gated token required**, powered by `sherpa-onnx` (**3D-Speaker CAM++ ZH/EN** + **Pyannote Segmentation 3.0**).
+  - **Two-Stage Global Voiceprint Clustering & Short-Turn Absorption**: Extracts full-sentence L2-normalized CAM++ embeddings across the entire meeting (averaging sliding sub-windows on long turns), clusters reliable turns globally via hierarchical agglomerative clustering + centroid consolidation, and absorbs brief replies (`< 1.8 s`) into existing speakers so short interjections never invent ghost speakers.
+  - Supports **Fast CPU Re-detect Speakers** (re-cluster any completed meeting in seconds without re-running GPU ASR), speaker filtering, one-click speaker renaming, and **Speaker Merging** (either via `Merge →` or assigning identical names).
 - **Universal Windows Meeting Recorder (System Audio + Microphone)**
   - Uses Windows WASAPI Loopback (`pyaudiowpatch`) with lock-free callbacks and wall-clock timeline stitching to capture **both** remote participants (Teams, Zoom, Google Meet, Tencent Meeting, Feishu, WeChat, Discord, browser calls) and your microphone simultaneously — no bots joining your meeting, no per-app plugins.
   - **Silent Global Hotkey (`Right Alt + /`)**: Press **Right Alt + `/`** from any Windows app to silently enter meeting recording mode immediately with zero popups, alerts, or focus interruption.

@@ -393,6 +393,79 @@ class Database:
                 "words": json.loads(row["words_json"] or "[]"),
             }
 
+    def merge_speakers(
+        self, meeting_id: str, source_speaker_id: str, target_speaker_id: str
+    ) -> dict[str, Any] | None:
+        """Merge source_speaker_id into target_speaker_id across all utterances and speaker_map."""
+        meeting = self.get_meeting(meeting_id, include_details=False)
+        if not meeting:
+            return None
+        src = (source_speaker_id or "").strip()
+        dst = (target_speaker_id or "").strip()
+        if not src or not dst or src == dst:
+            return self.get_meeting(meeting_id, include_details=True)
+
+        speaker_map = dict(meeting.get("speaker_map") or {})
+        if dst not in speaker_map:
+            speaker_map[dst] = dst
+        speaker_map.pop(src, None)
+
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE utterances SET speaker_id = ? WHERE meeting_id = ? AND speaker_id = ?",
+                (dst, meeting_id, src),
+            )
+            remaining = [
+                r["speaker_id"]
+                for r in conn.execute(
+                    "SELECT DISTINCT speaker_id FROM utterances WHERE meeting_id = ? AND speaker_id != ''",
+                    (meeting_id,),
+                ).fetchall()
+            ]
+            # Keep speaker_map aligned with speakers present in utterances
+            cleaned_map = {sid: speaker_map.get(sid, sid) for sid in speaker_map if sid in remaining}
+            for sid in remaining:
+                if sid not in cleaned_map:
+                    cleaned_map[sid] = speaker_map.get(sid, sid)
+            conn.execute(
+                "UPDATE meetings SET speaker_map_json = ?, speaker_count = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(cleaned_map, ensure_ascii=False), len(cleaned_map), _utc_now(), meeting_id),
+            )
+        return self.get_meeting(meeting_id, include_details=True)
+
+    def rename_and_consolidate_speakers(
+        self, meeting_id: str, proposed_map: dict[str, str]
+    ) -> dict[str, Any] | None:
+        """Rename speakers and automatically merge any two speaker IDs assigned the exact same display name."""
+        meeting = self.get_meeting(meeting_id, include_details=False)
+        if not meeting:
+            return None
+
+        # Group speaker IDs sharing identical trimmed display names -> merge duplicates into the first ID
+        name_to_primary: dict[str, str] = {}
+        remap: dict[str, str] = {}
+        final_map: dict[str, str] = {}
+        for sid, raw_label in proposed_map.items():
+            label = (raw_label or "").strip() or sid
+            key = label.lower()
+            if key in name_to_primary:
+                remap[sid] = name_to_primary[key]
+            else:
+                name_to_primary[key] = sid
+                final_map[sid] = label
+
+        with self.connect() as conn:
+            for src_sid, dst_sid in remap.items():
+                conn.execute(
+                    "UPDATE utterances SET speaker_id = ? WHERE meeting_id = ? AND speaker_id = ?",
+                    (dst_sid, meeting_id, src_sid),
+                )
+            conn.execute(
+                "UPDATE meetings SET speaker_map_json = ?, speaker_count = ?, updated_at = ? WHERE id = ?",
+                (json.dumps(final_map, ensure_ascii=False), len(final_map), _utc_now(), meeting_id),
+            )
+        return self.get_meeting(meeting_id, include_details=True)
+
     # ---------- Summaries ----------
     def create_summary(
         self,

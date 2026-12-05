@@ -83,6 +83,21 @@ export const api = {
     }),
   cancelMeeting: (id: string) =>
     requestJson<{ cancelled: boolean }>(`/api/meetings/${id}/cancel`, { method: 'POST' }),
+  rediarizeMeeting: (
+    id: string,
+    opts: { num_speakers?: number; threshold?: number; enable_diarization?: boolean } = {},
+  ) =>
+    requestJson<MeetingDetail & { rediarize_elapsed_sec?: number }>(`/api/meetings/${id}/rediarize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(opts),
+    }),
+  mergeSpeakers: (id: string, source_speaker_id: string, target_speaker_id: string) =>
+    requestJson<MeetingDetail>(`/api/meetings/${id}/speakers/merge`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source_speaker_id, target_speaker_id }),
+    }),
   patchUtterance: (
     meetingId: string,
     utteranceId: string,
