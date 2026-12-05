@@ -47,6 +47,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   summary_language: 'Auto',
   map_reduce_threshold_chars: 22000,
   auto_check_updates: true,
+  close_to_tray: true,
+  launch_on_startup: false,
   theme: 'light',
 };
 
@@ -74,7 +76,7 @@ export default function App() {
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [recorderOpen, setRecorderOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsTab, setSettingsTab] = useState<'providers' | 'asr' | 'diarization' | 'updates'>('providers');
+  const [settingsTab, setSettingsTab] = useState<'providers' | 'asr' | 'diarization' | 'general' | 'updates'>('providers');
   const [toast, setToast] = useState<{ kind: 'info' | 'err'; text: string } | null>(null);
 
   const exportMenuRef = useRef<HTMLDivElement>(null);
@@ -174,13 +176,29 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [updaterStatus?.status]);
 
-  // Poll system status (GPU VRAM telemetry) every 5s
+  // Poll system status (GPU VRAM telemetry & background recorder state) every 5s
   useEffect(() => {
     const id = window.setInterval(() => {
       refreshSystem();
     }, 5000);
     return () => window.clearInterval(id);
   }, [refreshSystem]);
+
+  // Immediately sync live recording/meeting state when reopened from the background tray
+  useEffect(() => {
+    const syncNow = () => {
+      if (document.visibilityState === 'visible') {
+        refreshSystem();
+        refreshMeetings().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', syncNow);
+    window.addEventListener('focus', syncNow);
+    return () => {
+      document.removeEventListener('visibilitychange', syncNow);
+      window.removeEventListener('focus', syncNow);
+    };
+  }, [refreshSystem, refreshMeetings]);
 
   // Debounced search refresh
   useEffect(() => {
@@ -387,7 +405,7 @@ export default function App() {
     window.open(`/api/meetings/${activeMeeting.id}/export?fmt=${fmt}`, '_blank');
   };
 
-  const openSettings = (tab: 'providers' | 'asr' | 'diarization' | 'updates' = 'providers') => {
+  const openSettings = (tab: 'providers' | 'asr' | 'diarization' | 'general' | 'updates' = 'providers') => {
     setSettingsTab(tab);
     setSettingsOpen(true);
   };

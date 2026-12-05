@@ -12,22 +12,57 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const MB_OK: u32 = 0x0000_0000;
 const MB_ICONERROR: u32 = 0x0000_0010;
 
+// Must match backend/tray.py & installer/echonote.iss
+const TRAY_WINDOW_CLASS: &str = "EchoNoteTrayControlWindow";
+const WM_ECHONOTE_SHOW: u32 = 0x8065; // WM_APP + 101
+const WM_ECHONOTE_QUIT: u32 = 0x8066; // WM_APP + 102
+
 #[link(name = "user32")]
 extern "system" {
     fn MessageBoxW(hwnd: isize, text: *const u16, caption: *const u16, utype: u32) -> i32;
+    fn FindWindowW(class_name: *const u16, window_name: *const u16) -> isize;
+    fn GetWindowThreadProcessId(hwnd: isize, process_id: *mut u32) -> u32;
+    fn AllowSetForegroundWindow(process_id: u32) -> i32;
+    fn PostMessageW(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> i32;
+}
+
+fn to_wide(s: &str) -> Vec<u16> {
+    OsStr::new(s)
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect()
 }
 
 fn show_error(message: &str) {
-    let title_w: Vec<u16> = OsStr::new("EchoNote — Startup Error")
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let msg_w: Vec<u16> = OsStr::new(message)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let title_w = to_wide("EchoNote — Startup Error");
+    let msg_w = to_wide(message);
     unsafe {
         MessageBoxW(0, msg_w.as_ptr(), title_w.as_ptr(), MB_OK | MB_ICONERROR);
+    }
+}
+
+/// Check if an EchoNote instance is already running (foreground or hidden in system tray).
+/// If found, signals it to open/restore its window (or quit) and returns true in <5ms without spawning Python.
+fn signal_existing_instance(show_window: bool, quit_app: bool) -> bool {
+    let class_w = to_wide(TRAY_WINDOW_CLASS);
+    unsafe {
+        let hwnd = FindWindowW(class_w.as_ptr(), std::ptr::null());
+        if hwnd == 0 {
+            return false;
+        }
+        if quit_app {
+            PostMessageW(hwnd, WM_ECHONOTE_QUIT, 0, 0);
+            return true;
+        }
+        if show_window {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != 0 {
+                AllowSetForegroundWindow(pid);
+            }
+            PostMessageW(hwnd, WM_ECHONOTE_SHOW, 0, 0);
+        }
+        true
     }
 }
 
@@ -100,6 +135,21 @@ fn find_python(install_dir: &Path, prefer_console: bool, ai_venvs: &[PathBuf]) -
 }
 
 fn main() {
+    let args: Vec<String> = env::args().skip(1).collect();
+    let is_cli_mode = args.iter().any(|a| a == "--headless" || a == "--browser");
+    let is_background = args.iter().any(|a| a == "--background");
+    let is_quit = args.iter().any(|a| a == "--quit");
+
+    if is_quit {
+        let _ = signal_existing_instance(false, true);
+        return;
+    }
+
+    // Instant single-instance wakeup before even spawning Python
+    if !is_cli_mode && signal_existing_instance(!is_background, false) {
+        return;
+    }
+
     let exe_path = match env::current_exe() {
         Ok(p) => p,
         Err(e) => {
@@ -124,8 +174,6 @@ fn main() {
         return;
     }
 
-    let args: Vec<String> = env::args().skip(1).collect();
-    let is_cli_mode = args.iter().any(|a| a == "--headless" || a == "--browser");
     let ai_venvs = discover_ai_model_venvs();
 
     let python = match find_python(&install_dir, is_cli_mode, &ai_venvs) {
@@ -171,7 +219,7 @@ fn main() {
 
     match cmd.spawn() {
         Ok(mut child) => {
-            // Keep EchoNote.exe alive until window closes so Taskbar pinning and Inno Setup auto-update tracking stay accurate
+            // Keep EchoNote.exe alive until app fully quits so Taskbar pinning and Inno Setup tracking stay accurate
             let _ = child.wait();
         }
         Err(e) => {

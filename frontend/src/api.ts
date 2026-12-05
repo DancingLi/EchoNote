@@ -44,11 +44,13 @@ export const api = {
     requestJson<DiarizationStatus>('/api/diarization/download', { method: 'POST' }),
   getTemplates: () => requestJson<SummaryTemplate[]>('/api/templates'),
 
-  // Auto-Updater
+  // Auto-Updater & Desktop Lifecycle
   getUpdaterStatus: () => requestJson<UpdaterStatus>('/api/updater/status'),
   checkForUpdates: () => requestJson<UpdaterStatus>('/api/updater/check', { method: 'POST' }),
   downloadUpdate: () => requestJson<UpdaterStatus>('/api/updater/download', { method: 'POST' }),
   installUpdate: () => requestJson<UpdaterStatus>('/api/updater/install', { method: 'POST' }),
+  hideToTray: () => requestJson<{ hidden: boolean }>('/api/app/hide', { method: 'POST' }),
+  quitApp: () => requestJson<{ quitting: boolean }>('/api/app/quit', { method: 'POST' }),
 
   // Meetings
   listMeetings: (q = '') =>

@@ -70,6 +70,9 @@ export interface SystemStatus {
   ffmpeg_path: string;
   active_meeting_id: string | null;
   recorder: RecorderStatus;
+  hotkey_active?: boolean;
+  desktop_mode?: boolean;
+  tray_active?: boolean;
 }
 
 export interface AppSettings {
@@ -85,6 +88,8 @@ export interface AppSettings {
   summary_language: string;
   map_reduce_threshold_chars: number;
   auto_check_updates: boolean;
+  close_to_tray: boolean;
+  launch_on_startup: boolean;
   theme: 'light' | 'dark';
 }
 

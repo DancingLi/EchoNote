@@ -9,10 +9,13 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Keyboard,
   Loader2,
   Plus,
+  Power,
   RefreshCw,
   Search,
+  SlidersHorizontal,
   Star,
   Trash2,
   Users,
@@ -30,7 +33,7 @@ import type {
 
 interface SettingsModalProps {
   open: boolean;
-  initialTab: 'providers' | 'asr' | 'diarization' | 'updates';
+  initialTab: 'providers' | 'asr' | 'diarization' | 'general' | 'updates';
   onClose: () => void;
   settings: AppSettings;
   systemStatus: SystemStatus | null;
@@ -57,7 +60,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onProvidersUpdated,
   onRefreshSystem,
 }) => {
-  const [tab, setTab] = useState<'providers' | 'asr' | 'diarization' | 'updates'>(initialTab);
+  const [tab, setTab] = useState<'providers' | 'asr' | 'diarization' | 'general' | 'updates'>(initialTab);
 
   // Provider editor state
   const [editingProviderId, setEditingProviderId] = useState<string | null>(null);
@@ -87,6 +90,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       setTab(initialTab);
       setDraftSettings(settings);
       setProviderMsg(null);
+      api
+        .getSettings()
+        .then((fresh) => {
+          setDraftSettings(fresh);
+          onSettingsUpdated(fresh);
+        })
+        .catch(() => {});
       if (providers.length > 0 && !editingProviderId) {
         loadProviderIntoEditor(providers[0]);
       } else if (providers.length === 0) {
@@ -241,7 +251,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     setSavingSettings(true);
     try {
       const updated = await api.updateSettings(patch);
+      setDraftSettings(updated);
       onSettingsUpdated(updated);
+    } catch {
+      setDraftSettings(settings);
     } finally {
       setSavingSettings(false);
     }
@@ -272,6 +285,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 { id: 'providers', label: 'AI Providers', icon: KeyRound },
                 { id: 'asr', label: 'Qwen3 & GPU', icon: Cpu },
                 { id: 'diarization', label: 'Diarization', icon: Users },
+                { id: 'general', label: 'General', icon: SlidersHorizontal },
                 { id: 'updates', label: 'Updates', icon: ArrowUpCircle },
               ].map((t) => {
                 const Icon = t.icon;
@@ -809,6 +823,99 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          )}
+
+          {tab === 'general' && (
+            <div className="h-full overflow-y-auto p-6 space-y-4 max-w-2xl">
+              {/* Background Mode (Close to System Tray) */}
+              <label className="flex items-center justify-between gap-4 p-4 rounded-xl border border-[var(--border-hairline)] cursor-pointer hover:bg-[var(--bg-subtle)]/40 transition-colors">
+                <div>
+                  <div className="text-[13.5px] font-medium">Keep Running in Background When Window Closes</div>
+                  <div className="text-[12px] text-[var(--ink-muted)] mt-0.5 leading-relaxed">
+                    Clicking the close button (×) hides the window and removes EchoNote from the Windows taskbar while keeping
+                    recording, transcription, and global shortcuts active in the System Tray. Double-click the tray icon or
+                    EchoNote shortcut anytime to reopen.
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={draftSettings.close_to_tray ?? true}
+                  onChange={(e) => handleSaveSettings({ close_to_tray: e.target.checked })}
+                  className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                />
+              </label>
+
+              {/* Windows Boot Auto-Start */}
+              <label className="flex items-center justify-between gap-4 p-4 rounded-xl border border-[var(--border-hairline)] cursor-pointer hover:bg-[var(--bg-subtle)]/40 transition-colors">
+                <div>
+                  <div className="text-[13.5px] font-medium">Start Silently in Background on Windows Boot</div>
+                  <div className="text-[12px] text-[var(--ink-muted)] mt-0.5 leading-relaxed">
+                    Automatically starts EchoNote in the System Tray when you sign in to Windows (no window pops up on
+                    screen, no taskbar icon until opened).
+                  </div>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={Boolean(draftSettings.launch_on_startup)}
+                  onChange={(e) => handleSaveSettings({ launch_on_startup: e.target.checked })}
+                  className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                />
+              </label>
+
+              {/* Silent Global Hotkey Info */}
+              <div className="p-4 rounded-xl bg-[var(--bg-app)] border border-[var(--border-hairline)] space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[13px] font-semibold flex items-center gap-2">
+                    <Keyboard className="w-4 h-4 text-[var(--accent)]" />
+                    <span>Silent Global Meeting Recording Shortcut</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                      systemStatus?.hotkey_active
+                        ? 'bg-emerald-500/12 text-emerald-600 dark:text-emerald-400'
+                        : 'bg-[var(--bg-subtle)] text-[var(--ink-muted)]'
+                    }`}
+                  >
+                    {systemStatus?.hotkey_active ? 'Active' : 'Inactive'}
+                  </span>
+                </div>
+                <div className="text-[12px] text-[var(--ink-secondary)] leading-relaxed">
+                  Press{' '}
+                  <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-strong)] font-mono-tabular text-[11.5px] text-[var(--ink-primary)]">
+                    Right Alt
+                  </kbd>{' '}
+                  +{' '}
+                  <kbd className="px-1.5 py-0.5 rounded-md bg-[var(--bg-surface)] border border-[var(--border-strong)] font-mono-tabular text-[11.5px] text-[var(--ink-primary)]">
+                    /
+                  </kbd>{' '}
+                  from any application — even while EchoNote is hidden in the background — to silently enter dual-track
+                  meeting recording mode with zero popups, alerts, or focus changes.
+                </div>
+              </div>
+
+              {/* Completely Quit Background App */}
+              {systemStatus?.desktop_mode && (
+                <div className="p-4 rounded-xl border border-rose-500/25 bg-rose-500/5 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-[13px] font-medium text-[var(--ink-primary)]">Quit EchoNote Completely</div>
+                    <div className="text-[11.5px] text-[var(--ink-muted)] mt-0.5">
+                      Stops the background service, global shortcut, and tray icon (any active recording is saved safely
+                      before exit). You can also right-click the System Tray icon → Quit EchoNote.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      api.quitApp().catch(() => {});
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[12.5px] font-medium inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                    <span>Quit EchoNote</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

@@ -27,7 +27,7 @@ interface SidebarProps {
   onSelectMeeting: (id: string | null) => void;
   onNewMeeting: () => void;
   onOpenRecorder: () => void;
-  onOpenSettings: (tab?: 'providers' | 'asr' | 'diarization' | 'updates') => void;
+  onOpenSettings: (tab?: 'providers' | 'asr' | 'diarization' | 'general' | 'updates') => void;
   onDeleteMeeting: (id: string, e: React.MouseEvent) => void;
   systemStatus: SystemStatus | null;
   updaterStatus: UpdaterStatus | null;

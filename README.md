@@ -24,7 +24,9 @@ Built for **8 GB laptop GPUs** (e.g., RTX 4060 Laptop) using [Qwen3-ASR](https:/
   - **One-click Fetch Available Models:** Pulls the live model list directly from each provider so you can pick any available model from a searchable dropdown.
   - **Zero-Omission Summarization & Map-Reduce:** Uses structured meeting templates with clickable `[MM:SS]` audio-jump citations and automatically runs **multi-chapter Map-Reduce** extraction on long meetings so decisions, figures, deadlines, and action items are never dropped.
   - Includes **Ask This Meeting** grounded follow-up Q&A and exports to **Markdown (`.md`)**, **Plain Text (`.txt`)**, **Word-Aligned Subtitles (`.srt`)**, and **JSON (`.json`)**.
-- **Modern Desktop Experience & Built-In Auto-Updates**
+- **Modern Desktop Experience, System Tray Background Mode & Auto-Updates**
+  - **Background Mode (Close to System Tray)**: Closing the window (`×`) hides EchoNote from the screen and Windows Taskbar while keeping recording, transcription, and `Right Alt + /` active in the Windows System Tray (double-click tray icon or Desktop shortcut to reopen instantly; right-click tray icon to Open, Start/Stop Recording, or Quit).
+  - **Single-Instance Wakeup & Optional Boot Auto-Start**: Re-launching EchoNote immediately brings the existing window to front instead of starting duplicate instances; optionally enable silent background startup on Windows sign-in under **Settings → General**.
   - Clean Light Studio & Dark Slate themes, interactive Canvas waveform player, inline transcript editing, live GPU VRAM telemetry, and **one-click in-app auto-updates** backed by GitHub Releases with SHA-256 verification.
 
 ---

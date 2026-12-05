@@ -226,6 +226,8 @@ def build_default_settings() -> dict[str, Any]:
         "summary_language": "Auto",
         "map_reduce_threshold_chars": 22000,
         "auto_check_updates": True,
+        "close_to_tray": True,
+        "launch_on_startup": False,
         "theme": "light",
     }
 

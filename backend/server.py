@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 
 from .asr_engine import GpuBusyError, TranscriptionCancelled, run_transcription_pipeline
+from .autostart import get_autostart_enabled, set_autostart_enabled
 from .config import (
     AUDIO_DIR,
     DEFAULT_ALIGNER_MODEL,
@@ -371,6 +372,7 @@ def _sse_line(payload: dict[str, Any]) -> str:
 def create_app(
     db_path: Path | None = None,
     on_request_exit: Callable[[], None] | None = None,
+    on_request_hide: Callable[[], None] | None = None,
     enable_global_hotkey: bool = False,
 ) -> FastAPI:
     ensure_directories()
@@ -391,6 +393,54 @@ def create_app(
             except Exception:
                 continue
 
+    def _stop_recording_and_save(
+        *,
+        auto_transcribe: bool = True,
+        language: str | None = None,
+        enable_diarization: bool | None = None,
+        diarization_num_speakers: int | None = None,
+    ) -> dict[str, Any]:
+        rec = recorder.stop()
+        settings = db.get_settings()
+        final_lang = language or settings.get("default_language", "Auto")
+        final_diar = (
+            enable_diarization
+            if enable_diarization is not None
+            else bool(settings.get("enable_diarization", True))
+        )
+        final_num_spk = (
+            diarization_num_speakers
+            if diarization_num_speakers is not None
+            else int(settings.get("diarization_num_speakers", 0))
+        )
+        asr_path = str(settings.get("asr_model_path") or DEFAULT_ASR_MODEL)
+        chunk_sec = int(settings.get("chunk_seconds", 90))
+
+        meeting = db.create_meeting(
+            title=rec["title"],
+            source_filename=rec["filename"],
+            audio_path=rec["audio_path"],
+            language=final_lang,
+            asr_model=Path(asr_path).name,
+            chunk_seconds=chunk_sec,
+            diarization_enabled=final_diar,
+            diarization_num_speakers=final_num_spk,
+            status="queued" if auto_transcribe else "pending",
+        )
+        db.update_meeting(meeting["id"], normalized_wav_path=rec["audio_path"], duration_sec=rec["duration_sec"])
+        if auto_transcribe:
+            jobs.enqueue(
+                meeting["id"],
+                {
+                    "language": final_lang,
+                    "chunk_seconds": chunk_sec,
+                    "enable_diarization": final_diar,
+                    "diarization_num_speakers": final_num_spk,
+                    "asr_model_path": asr_path,
+                },
+            )
+        return db.get_meeting(meeting["id"], include_details=True)  # type: ignore[return-value]
+
     hotkey_listener = GlobalSilentHotkeyListener(on_trigger=_silent_enter_meeting_recording)
 
     @asynccontextmanager
@@ -408,6 +458,9 @@ def create_app(
     app.state.recorder = recorder
     app.state.updater = updater
     app.state.hotkey = hotkey_listener
+    app.state.tray = None
+    app.state.start_silent_recording = _silent_enter_meeting_recording
+    app.state.stop_recording_and_save = _stop_recording_and_save
 
     app.add_middleware(
         CORSMiddleware,
@@ -425,6 +478,7 @@ def create_app(
             ffmpeg_path = str(resolve_ffmpeg())
         except Exception:
             pass
+        tray = getattr(app.state, "tray", None)
         return {
             "version": APP_VERSION,
             "repo_url": GITHUB_REPO_URL,
@@ -436,7 +490,34 @@ def create_app(
             "active_meeting_id": jobs.active_meeting_id,
             "recorder": recorder.status(),
             "hotkey_active": hotkey_listener.active,
+            "desktop_mode": on_request_exit is not None,
+            "tray_active": bool(tray and tray.active),
         }
+
+    # ---------- Desktop App Lifecycle ----------
+    @app.post("/api/app/hide")
+    def app_hide() -> dict[str, Any]:
+        if on_request_hide is None:
+            raise HTTPException(status_code=400, detail="Background tray hide is only available in desktop mode.")
+        on_request_hide()
+        return {"hidden": True}
+
+    @app.post("/api/app/quit")
+    def app_quit() -> dict[str, Any]:
+        if on_request_exit is None:
+            raise HTTPException(status_code=400, detail="Quit action is only available in desktop mode.")
+
+        def _delayed_quit() -> None:
+            import time
+
+            time.sleep(0.15)
+            try:
+                on_request_exit()
+            except Exception:
+                pass
+
+        threading.Thread(target=_delayed_quit, name="echonote-api-quit", daemon=True).start()
+        return {"quitting": True}
 
     # ---------- Auto-Updater (GitHub Releases) ----------
     @app.get("/api/updater/status")
@@ -463,14 +544,23 @@ def create_app(
 
     @app.get("/api/settings")
     def get_settings() -> dict[str, Any]:
-        return db.get_settings()
+        st = db.get_settings()
+        st["launch_on_startup"] = get_autostart_enabled()
+        return st
 
     @app.patch("/api/settings")
     async def patch_settings(request: Request) -> dict[str, Any]:
         body = await request.json()
         if not isinstance(body, dict):
             raise HTTPException(status_code=400, detail="Expected JSON object.")
-        return db.update_settings(body)
+        if "launch_on_startup" in body:
+            try:
+                body["launch_on_startup"] = set_autostart_enabled(bool(body["launch_on_startup"]))
+            except Exception as exc:
+                raise HTTPException(status_code=500, detail=f"Failed to update Windows startup setting: {exc}") from exc
+        st = db.update_settings(body)
+        st["launch_on_startup"] = get_autostart_enabled()
+        return st
 
     @app.post("/api/diarization/download")
     async def api_download_diarization() -> dict[str, Any]:
@@ -787,49 +877,14 @@ def create_app(
     @app.post("/api/recorder/stop")
     def recorder_stop(req: RecorderStopRequest) -> dict[str, Any]:
         try:
-            rec = recorder.stop()
+            return _stop_recording_and_save(
+                auto_transcribe=req.auto_transcribe,
+                language=req.language,
+                enable_diarization=req.enable_diarization,
+                diarization_num_speakers=req.diarization_num_speakers,
+            )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-
-        settings = db.get_settings()
-        final_lang = req.language or settings.get("default_language", "Auto")
-        final_diar = (
-            req.enable_diarization
-            if req.enable_diarization is not None
-            else bool(settings.get("enable_diarization", True))
-        )
-        final_num_spk = (
-            req.diarization_num_speakers
-            if req.diarization_num_speakers is not None
-            else int(settings.get("diarization_num_speakers", 0))
-        )
-        asr_path = str(settings.get("asr_model_path") or DEFAULT_ASR_MODEL)
-        chunk_sec = int(settings.get("chunk_seconds", 90))
-
-        meeting = db.create_meeting(
-            title=rec["title"],
-            source_filename=rec["filename"],
-            audio_path=rec["audio_path"],
-            language=final_lang,
-            asr_model=Path(asr_path).name,
-            chunk_seconds=chunk_sec,
-            diarization_enabled=final_diar,
-            diarization_num_speakers=final_num_spk,
-            status="queued" if req.auto_transcribe else "pending",
-        )
-        db.update_meeting(meeting["id"], normalized_wav_path=rec["audio_path"], duration_sec=rec["duration_sec"])
-        if req.auto_transcribe:
-            jobs.enqueue(
-                meeting["id"],
-                {
-                    "language": final_lang,
-                    "chunk_seconds": chunk_sec,
-                    "enable_diarization": final_diar,
-                    "diarization_num_speakers": final_num_spk,
-                    "asr_model_path": asr_path,
-                },
-            )
-        return db.get_meeting(meeting["id"], include_details=True)  # type: ignore[return-value]
 
     # ---------- AI Providers & Dynamic Model Pulling ----------
     @app.get("/api/providers/presets")

@@ -56,13 +56,56 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFile
 Name: "{autoprograms}\{#MyAppName} (Browser Mode)"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--browser"; IconFilename: "{app}\assets\echonote.ico"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; IconFilename: "{app}\assets\echonote.ico"; AppUserModelID: "{#MyAppUserModelID}"; Tasks: desktopicon; Comment: "{#MyAppDescription}"
 
+[Registry]
+; Clean up user-enabled Windows startup entry automatically on uninstall (never forces auto-start on install)
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "{#MyAppName}"; Flags: uninsdeletevalue
+
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait; Check: ShouldAutoLaunchAfterUpdate
 
 [Code]
+const
+  WM_ECHONOTE_QUIT = $8066;
+
 function ShouldAutoLaunchAfterUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:AUTOSTART|0}') = '1';
+end;
+
+procedure CloseRunningTrayInstance;
+var
+  TrayHwnd: HWND;
+  WaitCount: Integer;
+begin
+  TrayHwnd := FindWindowByClassName('EchoNoteTrayControlWindow');
+  if TrayHwnd <> 0 then
+  begin
+    PostMessage(TrayHwnd, WM_ECHONOTE_QUIT, 0, 0);
+    WaitCount := 0;
+    while CheckForMutexes('EchoNoteStudioAppMutex') and (WaitCount < 30) do
+    begin
+      Sleep(200);
+      WaitCount := WaitCount + 1;
+    end;
+  end;
+end;
+
+function InitializeSetup(): Boolean;
+begin
+  CloseRunningTrayInstance;
+  Result := True;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseRunningTrayInstance;
+  Result := '';
+end;
+
+function InitializeUninstall(): Boolean;
+begin
+  CloseRunningTrayInstance;
+  Result := True;
 end;
 
