@@ -15,8 +15,8 @@ WM_SYSKEYDOWN = 0x0104
 WM_SYSKEYUP = 0x0105
 WM_QUIT = 0x0012
 
-VK_RCONTROL = 0xA3
-VK_OEM_2 = 0xBF  # '/' key (US / standard ANSI & Chinese IME keyboards)
+VK_RMENU = 0xA5  # Right Alt (also AltGr on international layouts)
+VK_OEM_2 = 0xBF  # '/' key (standard ANSI & Chinese IME keyboards)
 
 
 class _KBDLLHOOKSTRUCT(ctypes.Structure):
@@ -38,11 +38,11 @@ _HOOKPROC = ctypes.WINFUNCTYPE(
 
 
 class GlobalSilentHotkeyListener:
-    """Global Windows keyboard listener for Right Ctrl + '/' (silent meeting recording trigger).
+    """Global Windows keyboard listener for Right Alt + '/' (silent meeting recording trigger).
 
-    Uses a dedicated WH_KEYBOARD_LL thread so it reliably distinguishes Right Ctrl (VK_RCONTROL)
-    from Left Ctrl (VK_LCONTROL) across all foreground applications without ever stealing focus,
-    displaying notifications, or blocking keyboard input.
+    Uses a dedicated WH_KEYBOARD_LL thread so it reliably distinguishes Right Alt (VK_RMENU)
+    from Left Alt (VK_LMENU) across all foreground applications without ever stealing focus,
+    displaying notifications, playing a system ding, or blocking normal typing.
     """
 
     def __init__(
@@ -59,7 +59,7 @@ class GlobalSilentHotkeyListener:
         self._worker_thread: threading.Thread | None = None
         self._hook_thread_id: int = 0
         self._last_fire: float = 0.0
-        self._rctrl_down: bool = False
+        self._ralt_down: bool = False
         self._active: bool = False
         # Keep ctypes callback reference alive for hook lifetime
         self._callback_ref: Any = None
@@ -140,18 +140,20 @@ class GlobalSilentHotkeyListener:
             if n_code == 0 and l_param:
                 kb = ctypes.cast(l_param, ctypes.POINTER(_KBDLLHOOKSTRUCT)).contents
                 vk = int(kb.vkCode)
-                if vk == VK_RCONTROL:
+                if vk == VK_RMENU:
                     if w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                        self._rctrl_down = True
+                        self._ralt_down = True
                     elif w_param in (WM_KEYUP, WM_SYSKEYUP):
-                        self._rctrl_down = False
+                        self._ralt_down = False
                 elif vk == VK_OEM_2 and w_param in (WM_KEYDOWN, WM_SYSKEYDOWN):
-                    rctrl_pressed = self._rctrl_down or bool(user32.GetAsyncKeyState(VK_RCONTROL) & 0x8000)
-                    if rctrl_pressed:
+                    ralt_pressed = self._ralt_down or bool(user32.GetAsyncKeyState(VK_RMENU) & 0x8000)
+                    if ralt_pressed:
                         now = time.monotonic()
                         if (now - self._last_fire) >= self._debounce_sec:
                             self._last_fire = now
                             self._trigger_event.set()
+                        # Swallow only '/' while Right Alt is held to prevent Windows Alt-shortcut ding
+                        return 1
             return int(user32.CallNextHookEx(hook_handle, n_code, w_param, l_param))
 
         self._callback_ref = _HOOKPROC(_low_level_proc)

@@ -380,7 +380,7 @@ def create_app(
     updater = AutoUpdater(on_request_exit=on_request_exit)
 
     def _silent_enter_meeting_recording() -> None:
-        """Silently enter meeting recording mode on Right Ctrl + '/' with zero alerts or popups."""
+        """Silently enter meeting recording mode on Right Alt + '/' with zero alerts or popups."""
         if recorder.status().get("active"):
             return
         # Try System+Mic first, then gracefully fall back if one device is absent
