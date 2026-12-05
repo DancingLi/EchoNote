@@ -18,6 +18,7 @@ Built for **8 GB laptop GPUs** (e.g., RTX 4060 Laptop) using [Qwen3-ASR](https:/
   - Re-attaches natural ASR punctuation onto word-level timestamps, fuses them with speaker turns, supports speaker filtering and one-click speaker renaming, and can be toggled off whenever you only need a plain transcript.
 - **Universal Windows Meeting Recorder (System Audio + Microphone)**
   - Uses Windows WASAPI Loopback (`pyaudiowpatch`) with lock-free callbacks and wall-clock timeline stitching to capture **both** remote participants (Teams, Zoom, Google Meet, Tencent Meeting, Feishu, WeChat, Discord, browser calls) and your microphone simultaneously — no bots joining your meeting, no per-app plugins.
+  - **Silent Global Hotkey (`Right Ctrl + /`)**: Press **Right Ctrl + `/`** from any Windows app to silently enter meeting recording mode immediately with zero popups, alerts, or focus interruption.
 - **Multi-Provider AI Summarizer & Live Model Pulling**
   - Bring your own API key, subscription relay/proxy, or local model server: **OpenAI**, **Anthropic Claude**, **Google Gemini**, **DeepSeek**, **Alibaba Qwen (DashScope)**, **Moonshot (Kimi)**, **Zhipu (GLM)**, **OpenRouter**, **SiliconFlow**, **Ollama**, **LM Studio**, or any custom OpenAI/Anthropic/Gemini-compatible endpoint.
   - **One-click Fetch Available Models:** Pulls the live model list directly from each provider so you can pick any available model from a searchable dropdown.

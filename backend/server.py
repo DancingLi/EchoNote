@@ -34,6 +34,7 @@ from .config import (
 from .database import Database
 from .diarizer import download_diarization_models, get_diarization_model_status
 from .exporter import export_json, export_markdown, export_srt, export_txt
+from .hotkey import GlobalSilentHotkeyListener
 from .llm_hub import PROVIDER_PRESETS, fetch_provider_models
 from .recorder import MeetingRecorder, list_audio_devices
 from .summarizer import SUMMARY_TEMPLATES, stream_meeting_qa, stream_meeting_summary
@@ -370,6 +371,7 @@ def _sse_line(payload: dict[str, Any]) -> str:
 def create_app(
     db_path: Path | None = None,
     on_request_exit: Callable[[], None] | None = None,
+    enable_global_hotkey: bool = False,
 ) -> FastAPI:
     ensure_directories()
     db = Database(db_path) if db_path else Database()
@@ -377,15 +379,35 @@ def create_app(
     recorder = MeetingRecorder()
     updater = AutoUpdater(on_request_exit=on_request_exit)
 
+    def _silent_enter_meeting_recording() -> None:
+        """Silently enter meeting recording mode on Right Ctrl + '/' with zero alerts or popups."""
+        if recorder.status().get("active"):
+            return
+        # Try System+Mic first, then gracefully fall back if one device is absent
+        for mode in ("system_and_mic", "system_only", "mic_only"):
+            try:
+                recorder.start(mode=mode, title="")
+                return
+            except Exception:
+                continue
+
+    hotkey_listener = GlobalSilentHotkeyListener(on_trigger=_silent_enter_meeting_recording)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
+        if enable_global_hotkey:
+            hotkey_listener.start()
+        try:
+            yield
+        finally:
+            hotkey_listener.stop()
 
     app = FastAPI(title="EchoNote Studio API", version=APP_VERSION, lifespan=lifespan)
     app.state.db = db
     app.state.jobs = jobs
     app.state.recorder = recorder
     app.state.updater = updater
+    app.state.hotkey = hotkey_listener
 
     app.add_middleware(
         CORSMiddleware,
@@ -413,6 +435,7 @@ def create_app(
             "ffmpeg_path": ffmpeg_path,
             "active_meeting_id": jobs.active_meeting_id,
             "recorder": recorder.status(),
+            "hotkey_active": hotkey_listener.active,
         }
 
     # ---------- Auto-Updater (GitHub Releases) ----------
