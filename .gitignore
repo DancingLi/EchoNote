@@ -1,0 +1,49 @@
+# Python / virtualenvs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# Node / frontend build artifacts
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Rust launcher build artifacts
+installer/launcher/target/
+
+# Installer staging, local tools, and release binaries
+installer/stage/
+installer/tools/
+dist/
+
+# User runtime data, recordings, SQLite DB, logs, downloaded models
+data/
+*.db
+*.db-shm
+*.db-wal
+*.log
+*.wav
+*.mp3
+*.m4a
+*.mp4
+*.mkv
+
+# Test fixtures & temporary screenshots
+tests/fixtures/
+tests/ui_screenshots/
+
+# Environment & secrets
+.env
+.env.*
+*.key
+*.pem
+secrets.*
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
